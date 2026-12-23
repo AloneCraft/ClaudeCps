@@ -3,7 +3,7 @@
 ブラウザで動くCPS1エミュレーターです。アーケード版ファイナルファイト(World版)を対象にしています。
 URLを知っている相手と、2人で同時に遊べます。敵が倍に増える改造を入れられます。
 
-公開ページ: https://alonecraft.github.io/ClaudeCps1/
+公開ページ: https://alonecraft.com/ClaudeCps1/
 
 ROMは含みません。手元の `ffight.zip` をブラウザで選んでください。ROMはこのPCの外へ送りません。
 
