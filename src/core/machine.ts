@@ -45,6 +45,8 @@ export class Machine implements Bus68000,VideoState{
     pads:[number,number]=[0,0];
     frames=0;
     settings:Settings;
+    /** 改造が画面ごとに行う処理。 */
+    afterFrame:((machine:Machine)=>void)|null=null;
     private overrun=0;
     private readonly renderer=new Renderer();
     constructor(roms:RomSet,settings:Settings=defaultSettings()){
@@ -84,6 +86,7 @@ export class Machine implements Bus68000,VideoState{
         //垂直帰線の割り込み
         this.cpu.irq=2;
         this.overrun=this.cpu.run(budget-this.overrun);
+        this.afterFrame?.(this);
         if(draw){this.renderer.render(this);}
         this.latchObjects();
         this.frames++;

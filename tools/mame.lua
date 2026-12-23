@@ -14,9 +14,7 @@ local function script(a)
     end
     if a>=1100 then
         pad={right=true}
-        if a%12<4 then pad.attack=true end
-        if a%240<60 then pad.up=true end
-        if a%240>=120 and a%240<180 then pad.down=true end
+        if a%90<8 then pad.attack=true end
     end
     return pad
 end

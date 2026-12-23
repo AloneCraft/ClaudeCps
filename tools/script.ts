@@ -9,10 +9,9 @@ export function script(frame:number):[number,number]{
         if(frame%100>=50&&frame%100<60){pad=Pad.attack;}
     }
     if(frame>=1100){
+        //主に歩いて進み、ときどき攻撃する。立ち止まらないので敵が出てくる
         pad=Pad.right;
-        if(frame%12<4){pad|=Pad.attack;}
-        if(frame%240<60){pad|=Pad.up;}
-        if(frame%240>=120&&frame%240<180){pad|=Pad.down;}
+        if(frame%90<8){pad|=Pad.attack;}
     }
     return [pad,0];
 }
