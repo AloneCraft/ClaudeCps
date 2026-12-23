@@ -1,0 +1,10 @@
+node_modules/
+dist/
+artifacts/
+.vs/
+*.user
+# 市販ソフトの中身とセーブデータは登録しない
+/roms/
+*.zip
+*.bin
+*.state
