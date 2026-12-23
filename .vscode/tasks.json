@@ -1,0 +1,19 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "開発用サーバー",
+            "type": "shell",
+            "command": "npm run dev",
+            "isBackground": true,
+            "problemMatcher": {
+                "pattern": {"regexp": "^$"},
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": "node tools/serve.ts",
+                    "endsPattern": "http://localhost:"
+                }
+            }
+        }
+    ]
+}

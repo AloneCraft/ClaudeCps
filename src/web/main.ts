@@ -176,6 +176,17 @@ function sendState():void{
     for(let at=0;at<data.length;at+=16000){peer!.sendControl(data.slice(at,at+16000));}
     startSession(delay);
 }
+const relayFields=["turnurl","turnuser","turnpass"].map(id=>element<HTMLInputElement>(id));
+for(const field of relayFields){
+    field.value=localStorage.getItem(field.id)??"";
+    field.onchange=()=>localStorage.setItem(field.id,field.value.trim());
+}
+/** 利用者が入れた中継サーバー。空なら使わない。 */
+function relayServers():RTCIceServer[]{
+    const [url,username,credential]=relayFields.map(field=>field.value.trim());
+    if(!/^turns?:/.test(url)){return [];}
+    return [{urls:url,username,credential}];
+}
 function connect(key:string,isHost:boolean):void{
     player=isHost?0:1;
     channelNumber=0;
@@ -231,7 +242,7 @@ function connect(key:string,isHost:boolean):void{
             voice.srcObject=stream;
             void voice.play().catch(()=>{});
         }
-    });
+    },relayServers());
     if(microphone){void peer.setMicrophone(microphone.getAudioTracks()[0]);}
     if(isHost){
         void peer.host(key);
@@ -253,6 +264,7 @@ hostButton.onclick=async()=>{
     element<HTMLAnchorElement>("line").href="https://line.me/R/share?text="+encodeURIComponent("一緒に遊ぼう "+url);
     element("invite").hidden=false;
     connect(key,true);
+    if(location.hostname==="localhost"){status("このURLはこのPCの中でだけ開けます。離れた相手と遊ぶには、ページを公開してください。");}
 };
 element("copy").onclick=()=>void navigator.clipboard.writeText(element<HTMLInputElement>("share").value);
 micButton.onclick=async()=>{

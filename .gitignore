@@ -8,3 +8,5 @@ artifacts/
 *.zip
 *.bin
 *.state
+obj/
+bin/
