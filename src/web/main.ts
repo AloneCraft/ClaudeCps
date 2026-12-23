@@ -119,10 +119,33 @@ async function useRom(data:Uint8Array,remember:boolean):Promise<void>{
         status("ROMを読み込みました。");
     }
 }
+async function useRomFile(file:File):Promise<void>{
+    await useRom(new Uint8Array(await file.arrayBuffer()),true);
+}
 romInput.onchange=async()=>{
     const file=romInput.files?.[0];
-    if(file){await useRom(new Uint8Array(await file.arrayBuffer()),true);}
+    if(file){await useRomFile(file);}
 };
+/** ファイルを運んでいるときだけ扱う。文字の移動などは邪魔しない。 */
+function draggingFile(event:DragEvent):boolean{
+    return event.dataTransfer?.types.includes("Files")??false;
+}
+//ページのどこへ落としても読み込む。止めないとブラウザがファイルを開いてしまう
+addEventListener("dragover",event=>{
+    if(!draggingFile(event)){return;}
+    event.preventDefault();
+    document.body.classList.add("drag");
+});
+addEventListener("dragleave",event=>{
+    if(!event.relatedTarget){document.body.classList.remove("drag");}
+});
+addEventListener("drop",event=>{
+    document.body.classList.remove("drag");
+    if(!draggingFile(event)){return;}
+    event.preventDefault();
+    const file=event.dataTransfer!.files[0];
+    if(file){void useRomFile(file);}
+});
 void loadRom().then(data=>{
     if(data){void useRom(data,false);}
 });

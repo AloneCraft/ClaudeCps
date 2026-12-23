@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ClaudeCps1</title>
 <style>
-body{margin:0;background:#111;color:#ddd;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
+body{min-height:100vh;margin:0;background:#111;color:#ddd;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
 #bar{display:flex;flex-wrap:wrap;gap:8px;padding:8px;align-items:center;justify-content:center}
 canvas{image-rendering:pixelated;width:min(100vw,calc((100vh - 180px)*4/3));aspect-ratio:4/3;background:#000}
 button,select{font:inherit;padding:4px 10px}
@@ -15,6 +15,7 @@ button,select{font:inherit;padding:4px 10px}
 #relay{color:#999;font-size:13px;padding:2px 8px}
 #relay input{width:14em}
 [hidden]{display:none!important}
+body.drag{outline:4px dashed #6af;outline-offset:-4px}
 </style>
 </head>
 <body>
@@ -34,7 +35,7 @@ button,select{font:inherit;padding:4px 10px}
     <a id="line" target="_blank" rel="noopener">LINEで送る</a>
 </div>
 <canvas id="screen" width="384" height="224"></canvas>
-<div id="status">ROMを選んでください。</div>
+<div id="status">ROMを選ぶか、ZIPをこの画面へドロップしてください。</div>
 <div id="stats"></div>
 <div id="help">移動: 矢印 / 攻撃: Z / ジャンプ: X / スタート: Enter / コイン: C。ゲームパッドも使えます。声の会話はイヤホンの使用をおすすめします。</div>
 <details id="relay">
