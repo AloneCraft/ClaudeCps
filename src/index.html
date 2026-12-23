@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClaudeCps1</title>
+<style>
+body{margin:0;background:#111;color:#ddd;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
+#bar{display:flex;flex-wrap:wrap;gap:8px;padding:8px;align-items:center;justify-content:center}
+canvas{image-rendering:pixelated;width:min(100vw,calc((100vh - 150px)*4/3));aspect-ratio:4/3;background:#000}
+button,select{font:inherit;padding:4px 10px}
+#status,#stats,#help{padding:2px 8px;text-align:center}
+#stats,#help{color:#999;font-size:13px}
+#share{width:min(90vw,520px)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="bar">
+    <label>ROM(ffight.zip) <input type="file" id="rom" accept=".zip"></label>
+    <label><input type="checkbox" id="enemies" checked>敵を倍増</label>
+    <label><input type="checkbox" id="freeplay" checked>コイン不要</label>
+    <label>CPU速度 <select id="speed"><option value="1">実機どおり</option><option value="1.5" selected>1.5倍(処理落ち軽減)</option><option value="2">2倍</option></select></label>
+    <button id="solo" disabled>この画面で遊ぶ</button>
+    <button id="host" disabled>2人で遊ぶ(URLを作る)</button>
+    <button id="mic">マイク オフ</button>
+    <label>入力遅延 <select id="delay"><option value="-1" selected>自動</option><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+</div>
+<div id="invite" hidden>
+    <input type="text" id="share" readonly>
+    <button id="copy">コピー</button>
+    <a id="line" target="_blank" rel="noopener">LINEで送る</a>
+</div>
+<canvas id="screen" width="384" height="224"></canvas>
+<div id="status">ROMを選んでください。</div>
+<div id="stats"></div>
+<div id="help">移動: 矢印 / 攻撃: Z / ジャンプ: X / スタート: Enter / コイン: C。ゲームパッドも使えます。声の会話はイヤホンの使用をおすすめします。</div>
+<audio id="voice" autoplay></audio>
+<script type="module" src="./web/main.ts"></script>
+</body>
+</html>
