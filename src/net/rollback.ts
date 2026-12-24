@@ -31,6 +31,8 @@ export class RollbackSession{
     private peerAdvantage=0;
     private skipCooldown=0;
     private wrongFrom=Infinity;
+    /** 画面を進めずに待った間に分かった、まだ鳴らしていない音の指令。 */
+    private carried:SoundWrite[]=[];
     private readonly states:(MachineState|undefined)[]=new Array(MAX_ROLLBACK+4);
     private readonly emitted=new Map<number,Map<number,number>>();
     /** 鳴らす側へ最後に渡した、QSoundの各登録の値。 */
@@ -88,6 +90,7 @@ export class RollbackSession{
         this.transmit();
         if(this.frame-this.remoteNext>=MAX_ROLLBACK){
             this.stats.stalls++;
+            this.carried=writes;
             return null;
         }
         //相手より先に進みすぎているときは、ときどき1画面休んで足並みをそろえる
@@ -96,6 +99,7 @@ export class RollbackSession{
             this.skipCooldown--;
         }else if(this.advantage-this.peerAdvantage>2){
             this.skipCooldown=30;
+            this.carried=writes;
             return null;
         }
         this.step(draw,writes);
@@ -103,7 +107,8 @@ export class RollbackSession{
         return writes;
     }
     private repair():SoundWrite[]{
-        const writes:SoundWrite[]=[];
+        const writes=this.carried;
+        this.carried=[];
         this.stats.rolledBack=0;
         if(this.wrongFrom>=this.frame){
             this.wrongFrom=Infinity;
@@ -117,7 +122,10 @@ export class RollbackSession{
         while(this.frame<end){this.step(false,writes);}
         this.settle(writes);
         //遅れて分かった音なので、すぐ鳴らす
-        for(const write of writes){write.time=0;}
+        for(const write of writes){
+            write.time=0;
+            write.late=true;
+        }
         return writes;
     }
     /** 外れた予測で鳴らした設定が残らないように、違っている登録だけを書き直す。 */

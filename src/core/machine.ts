@@ -36,6 +36,8 @@ export interface SoundWrite{
     /** CPS1の音は指令の口(0か1)、QSoundは登録の番号。 */
     latch:number;
     value:number;
+    /** 巻き戻して計算し直した画面の指令。本来の時刻は過ぎている。 */
+    late?:boolean;
 }
 type StatePart=Uint8Array|Uint16Array|Int32Array|Uint32Array|Float64Array;
 export type MachineState=StatePart[];

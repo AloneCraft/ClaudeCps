@@ -176,6 +176,14 @@ function countReturns(program:Uint8Array,difference:Uint8Array):number{
     }
     return count;
 }
+/**
+ * 起動部分の差分が、プログラムの版と合うか。版が違っても、共通の部分だけは正しく解けて途中まで動いてしまう。
+ * 調べた34機種では、合うものは951個以上、違うものは302個以下だった。
+ */
+const ENOUGH_RETURNS=600;
+function matchesStart(program:Uint8Array,difference:Uint8Array):boolean{
+    return plausibleStart(program,difference)&&countReturns(program,difference)>=ENOUGH_RETURNS;
+}
 /** 差分を当てて、命令として読むときの中身を作る。 */
 async function applyDifferences(program:Uint16Array,table:GameTable,entries:ZipEntry[]):Promise<Uint16Array>{
     const opcodes=program.slice();
@@ -184,7 +192,7 @@ async function applyDifferences(program:Uint16Array,table:GameTable,entries:ZipE
         let best:Uint8Array|null=null,most=-1;
         for(const entry of candidates){
             const bytes=await extract(entry);
-            if(offset===0&&!plausibleStart(source,bytes)){continue;}
+            if(offset===0&&!matchesStart(source,bytes)){continue;}
             const count=countReturns(source,bytes);
             if(count>most){
                 most=count;
@@ -202,7 +210,7 @@ async function hasDifferences(table:GameTable,entries:ZipEntry[]):Promise<boolea
     if(!first){return false;}
     const source=await extract(first[0]);
     for(const entry of first[1]){
-        if(plausibleStart(source,await extract(entry))){return true;}
+        if(matchesStart(source,await extract(entry))){return true;}
     }
     return false;
 }

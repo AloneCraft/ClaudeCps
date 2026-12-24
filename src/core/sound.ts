@@ -82,6 +82,10 @@ class FmBoard implements SoundSystem,BusZ80{
     private bank=0;
     private pin7=1;
     private readonly latch=new Uint8Array(2);
+    /** 遅れて分かった音の指令。まとめて置くと音のCPUが読む前に消えるので、順に見せる。 */
+    private readonly late:number[]=[];
+    private lateValue=-1;
+    private lateWait=0;
     private cycleDebt=0;
     private sampleDebt=0;
     private adpcmPosition=0;
@@ -101,7 +105,10 @@ class FmBoard implements SoundSystem,BusZ80{
         if(address>=0xd000&&address<0xd800){return this.ram[address&0x7ff];}
         if(address===0xf000||address===0xf001){return this.fm.status();}
         if(address===0xf002){return this.adpcm.status();}
-        if(address===0xf008){return this.latch[0];}
+        if(address===0xf008){
+            if(this.lateValue>=0){return this.lateValue;}
+            return this.latch[0];
+        }
         if(address===0xf00a){return this.latch[1];}
         return 0;
     }
@@ -121,20 +128,37 @@ class FmBoard implements SoundSystem,BusZ80{
             this.pin7=value&1;
         }
     }
+    /** 1つを半画面見せ、次との間も半画面空ける。音のCPUは1画面に4回ほど指令を読む。 */
+    private showLate(cycles:number):void{
+        this.lateWait-=cycles;
+        if(this.lateWait>0){return;}
+        if(this.lateValue>=0){
+            this.lateValue=-1;
+        }else if(this.late.length){
+            this.lateValue=this.late.shift()!;
+        }else{
+            this.lateWait=0;
+            return;
+        }
+        this.lateWait=CLOCK/FRAME_RATE/2;
+    }
     /** 1画面分の音を作る。writesはその画面で68000が出した指令。 */
     runFrame(writes:SoundWrite[]):Float32Array{
         const total=CLOCK/FRAME_RATE+this.cycleDebt;
         let done=0,next=0;
         const source:number[]=[];
         while(done<total){
-            while(next<writes.length&&writes[next].time*total<=done){
-                this.latch[writes[next].latch]=writes[next].value;
+            while(next<writes.length&&(writes[next].late||writes[next].time*total<=done)){
+                const {latch,value,late}=writes[next];
+                this.latch[latch]=value;
+                if(late&&latch===0&&value!==0xff){this.late.push(value);}
                 next++;
             }
             let used=0;
             if(this.fm.irq){used=this.cpu.interrupt();}
             if(!used){used=this.cpu.step();}
             done+=used;
+            this.showLate(used);
             this.sampleDebt+=used;
             while(this.sampleDebt>=64){
                 this.sampleDebt-=64;

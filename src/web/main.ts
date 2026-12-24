@@ -37,12 +37,18 @@ let session:RollbackSession|null=null;
 let peer:Peer|null=null;
 let audio:AudioContext|null=null;
 let audioNode:AudioWorkletNode|null=null;
+let opening:Promise<void>|null=null;
+/** 始めてから、ゲームが一度でも音を出したか。 */
+let heard=false;
 let microphone:MediaStream|null=null;
 let running=false;
 let player=0;
 let deadline=0;
 let roundTrip=0;
 let resync:{size:number,data:Uint8Array,at:number,delay:number}|null=null;
+const PLAYING="プレイ中です。";
+/** 放置中のデモが無音の機種を、故障と間違えないように知らせる。 */
+const SILENT=PLAYING+"ゲームはまだ音を出していません。コインを入れて始めると鳴ります。";
 function status(message:string):void{
     statusLine.textContent=message;
 }
@@ -58,15 +64,34 @@ async function prepareGame(name:string):Promise<RomSet>{
     }
     return roms;
 }
+/** 音の出口を用意する。途中で失敗したら何も残さず、次に押したとき最初からやり直す。 */
+async function openAudio():Promise<void>{
+    const created=new AudioContext({sampleRate:48000,latencyHint:"interactive"});
+    try{
+        await created.audioWorklet.addModule(new URL("./audio-worklet.ts",import.meta.url));
+        const node=new AudioWorkletNode(created,"player",{outputChannelCount:[2]});
+        node.connect(created.destination);
+        audio=created;
+        audioNode=node;
+        created.onstatechange=wakeAudio;
+    }catch{
+        void created.close();
+        throw new Error("音を準備できませんでした。もう一度押すか、ページを読み込み直してください。");
+    }
+}
 async function startAudio():Promise<void>{
     if(!audio){
-        audio=new AudioContext({sampleRate:48000,latencyHint:"interactive"});
-        await audio.audioWorklet.addModule(new URL("./audio-worklet.ts",import.meta.url));
-        audioNode=new AudioWorkletNode(audio,"player",{outputChannelCount:[2]});
-        audioNode.connect(audio.destination);
+        opening??=openAudio().finally(()=>{opening=null;});
+        await opening;
     }
-    await audio.resume();
+    await audio!.resume();
 }
+/** 着信や画面の切り替えなどで止められた音を、遊んでいる間は鳴らし直す。 */
+function wakeAudio():void{
+    if(running&&audio&&audio.state!=="running"){void audio.resume().catch(()=>{});}
+}
+for(const name of ["pointerdown","keydown","focus"]){addEventListener(name,wakeAudio);}
+document.addEventListener("visibilitychange",wakeAudio);
 function start(value:Settings):void{
     machine=new Machine(roms!,value);
     sound=createSound(roms!);
@@ -82,10 +107,16 @@ function start(value:Settings):void{
     image=new ImageData(width,height);
     pixels=new Uint32Array(image.data.buffer);
     deadline=0;
+    heard=false;
     running=true;
+    wakeAudio();
 }
 function playSound(writes:SoundWrite[]):void{
     const samples=sound!.runFrame(writes);
+    if(!heard&&samples.some(value=>Math.abs(value)>0.01)){
+        heard=true;
+        if(statusLine.textContent===SILENT){status(PLAYING);}
+    }
     audioNode?.port.postMessage(samples,[samples.buffer]);
 }
 function present():void{
@@ -370,7 +401,7 @@ soloButton.onclick=()=>attempt(async()=>{
     await prepareGame(gameSelect.value);
     start(options());
     restoreMemory();
-    status("プレイ中です。");
+    status(SILENT);
 });
 function leave():void{
     peer?.close();

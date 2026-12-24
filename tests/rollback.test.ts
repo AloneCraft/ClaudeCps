@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {Machine} from "../src/core/machine.ts";
 import {RollbackSession} from "../src/net/rollback.ts";
+import {createSound} from "../src/core/sound.ts";
 import {testRoms} from "./helpers.ts";
 function random(seed:number):()=>number{
     return ()=>(seed=(Math.imul(seed,1103515245)+12345)>>>0)/0x100000000;
@@ -64,4 +65,17 @@ test("CPS2でもずれない",()=>{
 test("片方の内容が壊れたら、ずれを検出する",()=>{
     const {sessions}=play(2,1,0,1,true);
     assert.ok(sessions[0].stats.desyncs+sessions[1].stats.desyncs>0);
+});
+
+test("遅れて分かった音の指令も、音のCPUが全部読む",()=>{
+    const roms=testRoms();
+    //違う値を読むたびに、0xd000から順に書き残すプログラム
+    roms.sound.set([0x21,0x00,0xd0,0x06,0xff,0x3a,0x08,0xf0,0xb8,0x28,0xfa,0x47,0xfe,0xff,0x28,0xf5,0x77,0x23,0x18,0xf1]);
+    const board=createSound(roms);
+    const seen=Reflect.get(board,"ram") as Uint8Array;
+    board.runFrame([{latch:0,value:0xff,time:0}]);
+    const late=[0x5f,0xff,0x3a,0xff,0x2f,0xff].map(value=>({latch:0,value,time:0,late:true}));
+    board.runFrame([...late,{latch:0,value:0xff,time:0}]);
+    for(let a=0;a<4;a++){board.runFrame([{latch:0,value:0xff,time:0}]);}
+    assert.deepEqual([...seen.subarray(0,4)],[0x5f,0x3a,0x2f,0]);
 });
