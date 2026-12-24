@@ -7,6 +7,9 @@ import {FILES,GAMES} from "../src/core/games.ts";
 import {decryptCps2} from "../src/core/cps2crypt.ts";
 import {Eeprom} from "../src/core/eeprom.ts";
 import {Qsound} from "../src/core/qsound.ts";
+import {Machine} from "../src/core/machine.ts";
+import {enableDemoSound} from "../src/core/demo-sound.ts";
+import {testRoms} from "./helpers.ts";
 function zip(name:string,data:Uint8Array):Uint8Array{
     const body=deflateRawSync(data),local=Buffer.alloc(30),central=Buffer.alloc(46),end=Buffer.alloc(22),label=Buffer.from(name);
     local.writeUInt32LE(0x04034b50,0);
@@ -90,4 +93,13 @@ test("QSoundは、指定した側から音を出す",()=>{
     chip.sample();
     assert.equal(chip.out[0],0x4000);
     assert.equal(chip.out[1],0);
+});
+test("デモの音は、目印が合う設定だけを、写しも含めて音ありにする",()=>{
+    const machine=new Machine(testRoms(undefined,"ssf2j")),data=machine.eeprom.data;
+    assert.equal(enableDemoSound(machine),false);
+    assert.ok(data.every(value=>value===0xff));
+    data.fill(0);
+    for(const at of [60,124]){data.set(new TextEncoder().encode("SF2Q"),at);}
+    assert.equal(enableDemoSound(machine),true);
+    assert.deepEqual([...data.keys()].filter(at=>data[at]===1),[51,115]);
 });

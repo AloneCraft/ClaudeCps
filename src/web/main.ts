@@ -1,5 +1,6 @@
 import {Machine,FRAME_RATE} from "../core/machine.ts";
 import type {Settings,SoundWrite} from "../core/machine.ts";
+import {createFreshMachine,enableDemoSound} from "../core/demo-sound.ts";
 import {gameInfo,identify,loadGame} from "../core/romset.ts";
 import type {Candidate,GameInfo,RomSet} from "../core/romset.ts";
 import {createSound} from "../core/sound.ts";
@@ -12,7 +13,7 @@ import {RollbackSession} from "../net/rollback.ts";
 import {ACTIONS,Input,keyName} from "./input.ts";
 import {clearZips,loadSetting,loadZips,saveSetting,saveZip} from "./storage.ts";
 /** 動きが変わる直しをしたら増やす。版の違う相手とは遊べない。 */
-const CORE_VERSION=1;
+const CORE_VERSION=2;
 function element<T extends HTMLElement>(id:string):T{
     return document.getElementById(id) as T;
 }
@@ -92,8 +93,14 @@ function wakeAudio():void{
 }
 for(const name of ["pointerdown","keydown","focus"]){addEventListener(name,wakeAudio);}
 document.addEventListener("visibilitychange",wakeAudio);
-function start(value:Settings):void{
-    machine=new Machine(roms!,value);
+/** memoryは、前に遊んだときのゲームの設定。無ければ初めての起動として用意する。 */
+function start(value:Settings,memory:Uint8Array|null=null):void{
+    if(memory?.length===128){
+        machine=new Machine(roms!,value);
+        machine.eeprom.data.set(memory);
+    }else{
+        machine=createFreshMachine(roms!,value);
+    }
     sound=createSound(roms!);
     let width=WIDTH,height=HEIGHT;
     const tall=machine.info.rotate%180!==0;
@@ -278,6 +285,12 @@ function currentDips(info:GameInfo):Record<string,number>{
     for(const [name,value] of Object.entries(saved)){
         if(info.ports[name]?.[2].length){dips[name]=value;}
     }
+    for(const [port,[idle,,switches]] of Object.entries(info.ports)){
+        for(const [mask,,name,choices] of switches){
+            const on=choices.find(([,text])=>text==="入");
+            if(name==="デモの音"&&on&&dips[port]===undefined&&(idle&mask)!==on[0]){dips[port]=idle&~mask|on[0];}
+        }
+    }
     return dips;
 }
 /** 選んだ機種に合わせて、操作の説明とスイッチの欄を作る。 */
@@ -379,10 +392,19 @@ function rememberMemory():void{
         saveSetting("memory:"+machine.info.name,text);
     }
 }
-function restoreMemory():void{
-    remembered=loadSetting("memory:"+machine!.info.name,"");
-    const bytes=remembered.match(/../g)??[];
-    if(bytes.length===machine!.eeprom.data.length){machine!.eeprom.data.set(bytes.map(value=>parseInt(value,16)));}
+function savedMemory(name:string):Uint8Array|null{
+    remembered=loadSetting("memory:"+name,"");
+    const bytes=remembered.match(/../g);
+    if(!bytes){return null;}
+    return Uint8Array.from(bytes,value=>parseInt(value,16));
+}
+/** デモの音を入れる前に覚えた設定は、一度だけ直す。その後に利用者が切ったら、そのままにする。 */
+function upgradeMemory():void{
+    const key="demosound:"+machine!.info.name;
+    if(!loadSetting(key,false)){
+        enableDemoSound(machine!);
+        saveSetting(key,true);
+    }
 }
 setInterval(rememberMemory,3000);
 /** ボタンの処理。失敗したら理由を画面に出す。 */
@@ -399,8 +421,8 @@ soloButton.onclick=()=>attempt(async()=>{
     rememberMemory();
     leave();
     await prepareGame(gameSelect.value);
-    start(options());
-    restoreMemory();
+    start(options(),savedMemory(gameSelect.value));
+    upgradeMemory();
     status(SILENT);
 });
 function leave():void{
