@@ -6,13 +6,13 @@ import {extname,join,normalize,sep} from "node:path";
 import {fileURLToPath} from "node:url";
 const root=fileURLToPath(new URL("../src/",import.meta.url));
 const port=Number(process.env.PORT??5173);
-const types:Record<string,string>={".html":"text/html; charset=utf-8",".ts":"text/javascript; charset=utf-8",".js":"text/javascript; charset=utf-8"};
+const types:Record<string,string>={".html":"text/html; charset=utf-8",".ts":"text/javascript; charset=utf-8",".js":"text/javascript; charset=utf-8",".txt":"text/plain; charset=utf-8"};
 createServer(async(request,response)=>{
     try{
         //自動確認用。環境変数で指定したときだけ、そのROMをこのPC内へ返す
-        if(request.url==="/dev-rom"&&process.env.CPS1_ROM){
+        if(request.url==="/dev-rom"&&process.env.CPS_ROM){
             response.writeHead(200,{"content-type":"application/zip"});
-            response.end(await readFile(process.env.CPS1_ROM));
+            response.end(await readFile(process.env.CPS_ROM));
             return;
         }
         let path=decodeURIComponent(new URL(request.url??"/","http://localhost").pathname);

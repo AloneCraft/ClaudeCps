@@ -37,7 +37,7 @@ class Signaling{
         const raw=fromBase64(roomKey);
         this.key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);
         const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",raw));
-        this.topic="claudecps1/"+toBase64(digest.subarray(0,18));
+        this.topic="claudecps/"+toBase64(digest.subarray(0,18));
         let ready=false;
         for(const url of BROKERS){
             this.clients.push(new MqttClient(url,this.topic,()=>{

@@ -1,31 +1,35 @@
-import {Machine,FRAME_RATE,defaultSettings,packState,unpackState} from "../core/machine.ts";
+import {Machine,FRAME_RATE} from "../core/machine.ts";
 import type {Settings,SoundWrite} from "../core/machine.ts";
-import {loadFinalFight} from "../core/romset.ts";
-import type {RomSet} from "../core/romset.ts";
-import {SoundSystem} from "../core/sound.ts";
-import {applyPatches,PATCH_VERSION} from "../core/patch.ts";
+import {gameInfo,identify,loadGame} from "../core/romset.ts";
+import type {Candidate,GameInfo,RomSet} from "../core/romset.ts";
+import {createSound} from "../core/sound.ts";
+import type {SoundSystem} from "../core/sound.ts";
 import {WIDTH,HEIGHT} from "../core/video.ts";
+import {blobSource,listZip} from "../core/zip.ts";
+import type {ZipEntry} from "../core/zip.ts";
 import {Peer,createRoomKey} from "../net/peer.ts";
 import {RollbackSession} from "../net/rollback.ts";
-import {Input} from "./input.ts";
-import {loadRom,saveRom} from "./storage.ts";
-interface GameOptions{
-    enemies:boolean;
-    freePlay:boolean;
-    speed:number;
-}
+import {ACTIONS,Input,keyName} from "./input.ts";
+import {clearZips,loadSetting,loadZips,saveSetting,saveZip} from "./storage.ts";
+/** 動きが変わる直しをしたら増やす。版の違う相手とは遊べない。 */
+const CORE_VERSION=1;
 function element<T extends HTMLElement>(id:string):T{
     return document.getElementById(id) as T;
 }
 const romInput=element<HTMLInputElement>("rom"),soloButton=element<HTMLButtonElement>("solo"),hostButton=element<HTMLButtonElement>("host");
+const gameSelect=element<HTMLSelectElement>("game"),screen=element<HTMLCanvasElement>("screen");
 const micButton=element<HTMLButtonElement>("mic"),delaySelect=element<HTMLSelectElement>("delay");
-const enemiesBox=element<HTMLInputElement>("enemies"),freeBox=element<HTMLInputElement>("freeplay"),speedSelect=element<HTMLSelectElement>("speed");
+const speedSelect=element<HTMLSelectElement>("speed");
 const statusLine=element("status"),statsLine=element("stats"),voice=element<HTMLAudioElement>("voice");
-const context=element<HTMLCanvasElement>("screen").getContext("2d",{alpha:false,desynchronized:true})!;
-const image=new ImageData(WIDTH,HEIGHT);
-const pixels=new Uint32Array(image.data.buffer);
+const context=screen.getContext("2d",{alpha:false,desynchronized:true})!;
+let image=new ImageData(WIDTH,HEIGHT);
+let pixels=new Uint32Array(image.data.buffer);
 const input=new Input();
 const roomKey=location.hash.startsWith("#room=")?location.hash.slice(6):"";
+/** 名前ごとの、読み込んだZIPの目録。 */
+const zips=new Map<string,ZipEntry[]>();
+let entries:ZipEntry[]=[];
+let ready:Candidate[]=[];
 let roms:RomSet|null=null;
 let machine:Machine|null=null;
 let sound:SoundSystem|null=null;
@@ -42,16 +46,17 @@ let resync:{size:number,data:Uint8Array,at:number,delay:number}|null=null;
 function status(message:string):void{
     statusLine.textContent=message;
 }
-function options():GameOptions{
-    return {enemies:enemiesBox.checked,freePlay:freeBox.checked,speed:Number(speedSelect.value)};
+function options():Settings{
+    return {speed:Number(speedSelect.value),dips:currentDips(gameInfo(gameSelect.value))};
 }
-function createMachine(value:GameOptions):Machine{
-    const settings:Settings=defaultSettings();
-    settings.speed=value.speed;
-    if(value.freePlay){settings.dips[2]&=~0x04;}
-    const created=new Machine(roms!,settings);
-    if(value.enemies){applyPatches(created);}
-    return created;
+/** 選んでいる機種のROMを用意する。 */
+async function prepareGame(name:string):Promise<RomSet>{
+    if(roms?.info.name!==name){
+        status("ROMを組み立てています…");
+        roms=null;
+        roms=await loadGame(name,entries);
+    }
+    return roms;
 }
 async function startAudio():Promise<void>{
     if(!audio){
@@ -62,9 +67,20 @@ async function startAudio():Promise<void>{
     }
     await audio.resume();
 }
-function start(value:GameOptions):void{
-    machine=createMachine(value);
-    sound=new SoundSystem(roms!);
+function start(value:Settings):void{
+    machine=new Machine(roms!,value);
+    sound=createSound(roms!);
+    let width=WIDTH,height=HEIGHT;
+    const tall=machine.info.rotate%180!==0;
+    if(tall){
+        width=HEIGHT;
+        height=WIDTH;
+    }
+    screen.width=width;
+    screen.height=height;
+    document.body.classList.toggle("tall",tall);
+    image=new ImageData(width,height);
+    pixels=new Uint32Array(image.data.buffer);
     deadline=0;
     running=true;
 }
@@ -73,7 +89,24 @@ function playSound(writes:SoundWrite[]):void{
     audioNode?.port.postMessage(samples,[samples.buffer]);
 }
 function present():void{
-    pixels.set(machine!.frame);
+    const frame=machine!.frame,rotate=machine!.info.rotate;
+    if(rotate===0){
+        pixels.set(frame);
+    }else if(rotate===180){
+        pixels.set(frame);
+        pixels.reverse();
+    }else{
+        //縦画面の機種は、横に作られた絵を起こして表示する
+        let at=(WIDTH-1)*HEIGHT,right=-HEIGHT,down=1;
+        if(rotate===90){
+            at=HEIGHT-1;
+            right=HEIGHT;
+            down=-1;
+        }
+        for(let y=0;y<HEIGHT;y++){
+            for(let x=0;x<WIDTH;x++){pixels[at+x*right+y*down]=frame[y*WIDTH+x];}
+        }
+    }
     context.putImageData(image,0,0);
 }
 /** 時刻の合図のたびに、進めるべき画面数だけ進める。 */
@@ -87,7 +120,7 @@ function tick():void{
         const pads=input.read();
         const last=now<deadline;
         if(session){
-            const writes=session.tick(pads[0]|pads[1],last);
+            const writes=session.tick(pads[0]|pads[1]|pads[2]|pads[3],last);
             if(writes){
                 playSound(writes);
                 drawn=last;
@@ -102,29 +135,171 @@ function tick():void{
     if(drawn){present();}
 }
 new Worker(new URL("./ticker.ts",import.meta.url),{type:"module"}).onmessage=tick;
-async function useRom(data:Uint8Array,remember:boolean):Promise<void>{
-    try{
-        roms=await loadFinalFight(data);
-    }catch(error){
-        status((error as Error).message);
-        return;
+/** 手元のZIP全部から、動かせる機種の一覧を作り直す。 */
+async function refresh(prefer=""):Promise<Candidate[]>{
+    entries=[...zips.values()].flat();
+    const found=await identify(entries),current=prefer||gameSelect.value||loadSetting("game","");
+    ready=found.ready.sort((a,b)=>a.title.localeCompare(b.title));
+    gameSelect.replaceChildren(...ready.map(game=>new Option(game.title,game.name)));
+    if(ready.some(game=>game.name===current)){gameSelect.value=current;}
+    gameSelect.disabled=!ready.length;
+    soloButton.disabled=!ready.length||!!roomKey;
+    hostButton.disabled=!ready.length;
+    if(ready.length){showGame();}
+    return found.partial;
+}
+async function addZips(files:File[]):Promise<void>{
+    const errors:string[]=[],added:string[]=[];
+    status("ZIPを調べています…");
+    for(const file of files){
+        try{
+            const name=file.name.toLowerCase();
+            zips.set(name,await listZip(blobSource(file)));
+            added.push(name);
+        }catch(error){
+            errors.push(`${file.name}: ${(error as Error).message}`);
+        }
     }
-    if(remember){await saveRom(data);}
-    soloButton.disabled=hostButton.disabled=!!roomKey;
-    if(roomKey){
-        status("ROMを読み込みました。下のボタンで参加してください。");
-        hostButton.disabled=false;
-        hostButton.textContent="参加する";
+    const before=new Set(ready.map(game=>game.name));
+    const partial=await refresh();
+    //今入れたZIPで新しく動くようになった機種を選ぶ。ZIPと同じ名前の機種があれば優先する
+    const fresh=ready.filter(game=>!before.has(game.name)),names=added.map(name=>name.replace(/\.zip$/,""));
+    const chosen=ready.find(game=>names.includes(game.name))??fresh[0];
+    if(chosen){
+        gameSelect.value=chosen.name;
+        showGame();
+    }
+    for(const name of added){
+        const mine=zips.get(name)!;
+        const result=await identify(mine);
+        if(result.ready.length||fresh.length){continue;}
+        const near=result.partial[0];
+        if(!near){
+            errors.push(`${name}: 対応しているROMが見つかりません。`);
+            continue;
+        }
+        const whole=partial.find(game=>game.name===near.name);
+        if(!whole){continue;}
+        let hint="";
+        if(near.parent){hint=`親の ${near.parent}.zip も一緒に入れてください。`;}
+        errors.push(`${near.title} はファイルが${whole.missing.length}個足りません(${whole.missing.slice(0,4).join("、")}${whole.missing.length>4?" など":""})。${hint}`);
+    }
+    for(const file of files){
+        if(zips.has(file.name.toLowerCase())){
+            try{
+                await saveZip(file.name.toLowerCase(),file);
+            }catch{
+                errors.push(`${file.name}: ブラウザに覚えられませんでした。次に開くときは選び直してください。`);
+            }
+        }
+    }
+    if(errors.length){
+        status(errors.join(" / "));
     }else{
-        status("ROMを読み込みました。");
+        showReady();
     }
 }
-async function useRomFile(file:File):Promise<void>{
-    await useRom(new Uint8Array(await file.arrayBuffer()),true);
+function showReady():void{
+    const odd=ready.find(game=>game.name===gameSelect.value)?.different.length??0;
+    let note="";
+    if(odd){note=" 中身が一覧と違う画像ファイルがあるので、絵が乱れるかもしれません。";}
+    if(roomKey){
+        status("ROMを読み込みました。下のボタンで参加してください。機種は相手と同じものが自動で選ばれます。"+note);
+    }else{
+        status(`${ready.length}機種を動かせます。`+note);
+    }
 }
+if(roomKey){hostButton.textContent="参加する";}
 romInput.onchange=async()=>{
-    const file=romInput.files?.[0];
-    if(file){await useRomFile(file);}
+    const files=[...romInput.files??[]];
+    if(files.length){await addZips(files);}
+    romInput.value="";
+};
+element("forget").onclick=async()=>{
+    await clearZips();
+    zips.clear();
+    await refresh();
+    status("覚えたZIPを消しました。");
+};
+gameSelect.onchange=()=>{
+    showGame();
+    showReady();
+    gameSelect.blur();
+};
+/** その機種で使うボタンの数。 */
+function buttonCount(info:GameInfo):number{
+    let most=0;
+    const order=[4,5,6,9,10,11];
+    for(const [,bits] of Object.values(info.ports)){
+        for(const [,owner,key] of bits){
+            if(owner===0){most=Math.max(most,order.indexOf(key)+1);}
+        }
+    }
+    if(info.ports.DIAL0||info.ports.PADDLE1){most=6;}
+    return most;
+}
+function savedDips(info:GameInfo):Record<string,number>{
+    return loadSetting("dips:"+info.name,{});
+}
+/** 保存した設定のうち、今の機種表にあるものだけを使う。 */
+function currentDips(info:GameInfo):Record<string,number>{
+    const saved=savedDips(info),dips:Record<string,number>={};
+    for(const [name,value] of Object.entries(saved)){
+        if(info.ports[name]?.[2].length){dips[name]=value;}
+    }
+    return dips;
+}
+/** 選んだ機種に合わせて、操作の説明とスイッチの欄を作る。 */
+function showGame():void{
+    const info=gameInfo(gameSelect.value),count=buttonCount(info);
+    saveSetting("game",info.name);
+    input.sixButtons=count>3;
+    const used=ACTIONS.filter(action=>!/^b\d$/.test(action.id)||Number(action.id[1])<=count);
+    let help=used.map(action=>`${action.name}: ${input.keysOf(action).map(keyName).join(" か ")}`).join(" / ");
+    if(info.ports.DIAL0||info.ports.PADDLE1){help+="。ボタン5と6で、つまみを回します";}
+    element("help").textContent=help+"。ゲームパッドも使えます。";
+    const panel=element("dips");
+    panel.replaceChildren();
+    const dips=currentDips(info);
+    for(const [port,[idle,,switches]] of Object.entries(info.ports)){
+        for(const [mask,,name,choices] of switches){
+            if(name==="未使用"||name==="不明"){continue;}
+            const select=document.createElement("select"),label=document.createElement("label");
+            select.replaceChildren(...choices.map(([value,text])=>new Option(text,String(value))));
+            select.value=String((dips[port]??idle)&mask);
+            select.onchange=()=>{
+                const saved=savedDips(info);
+                saved[port]=(saved[port]??idle)&~mask|Number(select.value);
+                saveSetting("dips:"+info.name,saved);
+                if(machine&&!session&&machine.info.name===info.name){machine.settings.dips=saved;}
+            };
+            label.append(name+" ",select);
+            panel.append(label);
+        }
+    }
+    let note="設定は次に始めたときから効きます。";
+    if(!panel.childElementCount){note="この機種の設定は、遊んでいる間にテスト(F2)を押して、ゲームの画面の中で変えます。";}
+    panel.append(note);
+}
+function showKeys():void{
+    element("keys").replaceChildren(...ACTIONS.map(action=>{
+        const button=document.createElement("button");
+        button.textContent=`${action.name}: ${input.keysOf(action).map(keyName).join(" か ")}`;
+        button.onclick=async()=>{
+            button.textContent=action.name+": キーを押してください(Escで取り消し)";
+            button.blur();
+            await input.assign(action);
+            showKeys();
+            if(ready.length){showGame();}
+        };
+        return button;
+    }));
+}
+showKeys();
+element("resetkeys").onclick=()=>{
+    input.resetKeys();
+    showKeys();
+    if(ready.length){showGame();}
 };
 /** ファイルを運んでいるときだけ扱う。文字の移動などは邪魔しない。 */
 function draggingFile(event:DragEvent):boolean{
@@ -143,19 +318,60 @@ addEventListener("drop",event=>{
     document.body.classList.remove("drag");
     if(!draggingFile(event)){return;}
     event.preventDefault();
-    const file=event.dataTransfer!.files[0];
-    if(file){void useRomFile(file);}
+    const files=[...event.dataTransfer!.files].filter(file=>/\.zip$/i.test(file.name));
+    if(files.length){
+        void addZips(files);
+    }else{
+        status("ZIPファイルを入れてください。");
+    }
 });
-void loadRom().then(data=>{
-    if(data){void useRom(data,false);}
-});
-soloButton.onclick=async()=>{
-    await startAudio();
-    leave();
-    start(options());
+void loadZips().then(async saved=>{
+    for(const [name,data] of saved){
+        try{
+            zips.set(name,await listZip(blobSource(data)));
+        }catch{
+            //壊れているものは使わない
+        }
+    }
+    if(zips.size&&!ready.length){
+        await refresh();
+        if(ready.length){showReady();}
+    }
+}).catch(()=>{});
+/** 1人で遊ぶときは、ゲームが覚えた設定や得点を次回へ引き継ぐ。 */
+let remembered="";
+function rememberMemory():void{
+    if(!machine||!running||session||peer){return;}
+    const text=[...machine.eeprom.data].map(value=>value.toString(16).padStart(2,"0")).join("");
+    if(text!==remembered&&!/^f+$/.test(text)){
+        remembered=text;
+        saveSetting("memory:"+machine.info.name,text);
+    }
+}
+function restoreMemory():void{
+    remembered=loadSetting("memory:"+machine!.info.name,"");
+    const bytes=remembered.match(/../g)??[];
+    if(bytes.length===machine!.eeprom.data.length){machine!.eeprom.data.set(bytes.map(value=>parseInt(value,16)));}
+}
+setInterval(rememberMemory,3000);
+/** ボタンの処理。失敗したら理由を画面に出す。 */
+async function attempt(action:()=>Promise<void>):Promise<void>{
+    try{
+        await action();
+    }catch(error){
+        status((error as Error).message);
+    }
+}
+soloButton.onclick=()=>attempt(async()=>{
     soloButton.blur();
+    await startAudio();
+    rememberMemory();
+    leave();
+    await prepareGame(gameSelect.value);
+    start(options());
+    restoreMemory();
     status("プレイ中です。");
-};
+});
 function leave():void{
     peer?.close();
     peer=null;
@@ -170,7 +386,7 @@ function chooseDelay():number{
     const oneWay=roundTrip/2/(1000/FRAME_RATE);
     return Math.max(1,Math.min(3,Math.round(oneWay*0.5)+1));
 }
-function startNetGame(value:GameOptions,delay:number):void{
+function startNetGame(value:Settings,delay:number):void{
     start(value);
     startSession(delay);
     status(`通信プレイ中です。あなたは${player+1}Pです。`);
@@ -194,7 +410,7 @@ let lastResync=0;
 function sendState():void{
     if(!session||performance.now()-lastResync<5000){return;}
     lastResync=performance.now();
-    const data=packState(machine!.saveState()),delay=session.inputDelay;
+    const data=machine!.packState(),delay=session.inputDelay;
     peer!.sendControl(JSON.stringify({type:"state",size:data.length,delay}));
     for(let at=0;at<data.length;at+=16000){peer!.sendControl(data.slice(at,at+16000));}
     startSession(delay);
@@ -222,7 +438,7 @@ function connect(key:string,isHost:boolean):void{
             await new Promise(resolve=>setTimeout(resolve,500));
             roundTrip=await peer!.roundTrip()??0;
             const delay=chooseDelay(),value=options();
-            peer!.sendControl(JSON.stringify({type:"start",crc:roms!.crc,patch:PATCH_VERSION,options:value,delay}));
+            peer!.sendControl(JSON.stringify({type:"start",version:CORE_VERSION,game:roms!.info.name,crc:roms!.crc,options:value,delay}));
         },
         disconnected:()=>{
             if(running){status("相手との接続が切れました。1人で続けます。");}
@@ -231,13 +447,22 @@ function connect(key:string,isHost:boolean):void{
         input:data=>{
             if(data[0]===(channelNumber&255)){session?.receive(data.subarray(1));}
         },
-        control:data=>{
+        control:async data=>{
             if(typeof data!=="string"){
                 if(!resync){return;}
                 resync.data.set(new Uint8Array(data),resync.at);
                 resync.at+=data.byteLength;
                 if(resync.at>=resync.size){
-                    machine!.loadState(unpackState(resync.data,machine!.objects.length));
+                    const before=machine!.soundRegisters.slice();
+                    machine!.unpackState(resync.data);
+                    //鳴っている音の設定も、受け取った状態にそろえる
+                    const writes:SoundWrite[]=[];
+                    if(machine!.hasQsound){
+                        machine!.soundRegisters.forEach((value,latch)=>{
+                            if(before[latch]!==value){writes.push({time:0,latch,value});}
+                        });
+                    }
+                    playSound(writes);
                     startSession(resync.delay);
                     resync=null;
                 }
@@ -245,9 +470,35 @@ function connect(key:string,isHost:boolean):void{
             }
             const message=JSON.parse(data);
             if(message.type==="start"){
-                if(message.crc!==roms!.crc||message.patch!==PATCH_VERSION){
-                    peer!.sendControl(JSON.stringify({type:"reject"}));
-                    status("相手とROMまたはページの版が違います。同じffight.zipを使い、両方ともページを読み込み直してください。");
+                const refuse=(mine:string,theirs:string)=>{
+                    peer!.sendControl(JSON.stringify({type:"reject",reason:theirs}));
+                    status(mine);
+                };
+                if(message.version!==CORE_VERSION){
+                    refuse("相手とページの版が違います。両方ともページを読み込み直してください。","相手とページの版が違います。両方ともページを読み込み直してください。");
+                    return;
+                }
+                const game=ready.find(item=>item.name===message.game);
+                if(!game){
+                    let title=String(message.game);
+                    try{
+                        title=gameInfo(title).title;
+                    }catch{
+                        //知らない名前はそのまま出す
+                    }
+                    refuse(`相手が選んだ ${title} のROMがありません。${message.game}.zip を入れてから、もう一度参加してください。`,"相手がこの機種のROMを持っていません。");
+                    return;
+                }
+                try{
+                    await prepareGame(game.name);
+                }catch(error){
+                    refuse((error as Error).message,"相手の側でROMを読み込めませんでした。");
+                    return;
+                }
+                gameSelect.value=game.name;
+                showGame();
+                if(message.crc!==roms!.crc){
+                    refuse("相手とROMの中身が違います。同じZIPを使ってください。","相手とROMの中身が違います。同じZIPを使ってください。");
                     return;
                 }
                 peer!.sendControl(JSON.stringify({type:"ready",options:message.options,delay:message.delay}));
@@ -255,7 +506,7 @@ function connect(key:string,isHost:boolean):void{
             }else if(message.type==="ready"){
                 startNetGame(message.options,message.delay);
             }else if(message.type==="reject"){
-                status("相手とROMまたはページの版が違います。");
+                status(String(message.reason));
             }else if(message.type==="state"){
                 resync={size:message.size,data:new Uint8Array(message.size),at:0,delay:message.delay};
                 session=null;
@@ -273,14 +524,16 @@ function connect(key:string,isHost:boolean):void{
         void peer.join(key);
     }
 }
-hostButton.onclick=async()=>{
-    await startAudio();
-    leave();
+hostButton.onclick=()=>attempt(async()=>{
     hostButton.blur();
+    await startAudio();
+    rememberMemory();
+    leave();
     if(roomKey){
         connect(roomKey,false);
         return;
     }
+    await prepareGame(gameSelect.value);
     const key=createRoomKey();
     const url=`${location.origin}${location.pathname}#room=${key}`;
     element<HTMLInputElement>("share").value=url;
@@ -288,7 +541,7 @@ hostButton.onclick=async()=>{
     element("invite").hidden=false;
     connect(key,true);
     if(location.hostname==="localhost"){status("このURLはこのPCの中でだけ開けます。離れた相手と遊ぶには、ページを公開してください。");}
-};
+});
 element("copy").onclick=()=>void navigator.clipboard.writeText(element<HTMLInputElement>("share").value);
 micButton.onclick=async()=>{
     if(microphone){
@@ -318,9 +571,10 @@ setInterval(async()=>{
     if(stats){statsLine.textContent=`往復 ${roundTrip.toFixed(0)}ms / 入力遅延 ${session!.inputDelay} / 巻き戻し ${stats.rolledBack} / 相手待ち ${stats.stalls} / ずれ ${stats.desyncs}`;}
 },1000);
 //自動確認用。画面の内容と進み具合だけを返す。
-Object.assign(window,{claudeCps1:{
+Object.assign(window,{claudeCps:{
     frames:()=>machine?.frames??0,
     checksum:()=>machine?.checksum()??0,
     stats:()=>session?.stats??null,
-    load:(data:Uint8Array)=>useRom(data,false)
+    ready:()=>ready.map(game=>game.name),
+    add:(name:string,data:Uint8Array<ArrayBuffer>)=>addZips([new File([data],name)])
 }});

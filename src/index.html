@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ClaudeCps1</title>
+<title>CPS1・CPS2エミュレーター</title>
 <style>
 body{min-height:100vh;margin:0;background:#111;color:#ddd;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}
 #bar{display:flex;flex-wrap:wrap;gap:8px;padding:8px;align-items:center;justify-content:center}
@@ -12,18 +12,21 @@ button,select{font:inherit;padding:4px 10px}
 #status,#stats,#help{padding:2px 8px;text-align:center}
 #stats,#help{color:#999;font-size:13px}
 #share{width:min(90vw,520px)}
-#relay{color:#999;font-size:13px;padding:2px 8px}
 #relay input{width:14em}
 [hidden]{display:none!important}
+body.tall canvas{width:min(100vw,calc((100vh - 180px)*3/4));aspect-ratio:3/4}
+#game{max-width:min(90vw,420px)}
+details{color:#999;font-size:13px;padding:2px 8px;max-width:900px}
+#dips,#keys{display:flex;flex-wrap:wrap;gap:6px 14px;padding:6px 0;align-items:center}
+a{color:#8bf}
 body.drag{outline:4px dashed #6af;outline-offset:-4px}
 </style>
 </head>
 <body>
 <div id="bar">
-    <label>ROM(ffight.zip) <input type="file" id="rom" accept=".zip"></label>
-    <label><input type="checkbox" id="enemies" checked>敵を倍増</label>
-    <label><input type="checkbox" id="freeplay" checked>コイン不要</label>
-    <label>CPU速度 <select id="speed"><option value="1">実機どおり</option><option value="1.5" selected>1.5倍(処理落ち軽減)</option><option value="2">2倍</option></select></label>
+    <label>ROM(ZIP) <input type="file" id="rom" accept=".zip" multiple></label>
+    <label>機種 <select id="game" disabled><option>ZIPを入れてください</option></select></label>
+    <label>CPU速度 <select id="speed"><option value="1" selected>実機どおり</option><option value="1.5">1.5倍(処理落ち軽減)</option><option value="2">2倍</option></select></label>
     <button id="solo" disabled>この画面で遊ぶ</button>
     <button id="host" disabled>2人で遊ぶ(URLを作る)</button>
     <button id="mic">マイク オフ</button>
@@ -35,15 +38,30 @@ body.drag{outline:4px dashed #6af;outline-offset:-4px}
     <a id="line" target="_blank" rel="noopener">LINEで送る</a>
 </div>
 <canvas id="screen" width="384" height="224"></canvas>
-<div id="status">ROMを選ぶか、ZIPをこの画面へドロップしてください。</div>
+<div id="status">ROMのZIPを選ぶか、この画面へドロップしてください。何本でもまとめて入れられます。</div>
 <div id="stats"></div>
-<div id="help">移動: 矢印 / 攻撃: Z / ジャンプ: X / スタート: Enter / コイン: C。ゲームパッドも使えます。声の会話はイヤホンの使用をおすすめします。</div>
+<div id="help"></div>
+<details>
+    <summary>ゲームの設定(DIPスイッチ)</summary>
+    <div id="dips">機種を選ぶと表示します。</div>
+</details>
+<details>
+    <summary>キーの割り当て</summary>
+    <div id="keys"></div>
+    <button id="resetkeys">初めに戻す</button>
+</details>
 <details id="relay">
     <summary>つながらないとき: 中継サーバー(TURN)の設定</summary>
     <p>回線の組み合わせによっては直接つながりません。TURNサーバーを持っている場合は、ここに入れてから接続してください。内容はこのブラウザにだけ保存します。</p>
     <label>URL <input type="text" id="turnurl" placeholder="turn:example.com:3478"></label>
     <label>ユーザー名 <input type="text" id="turnuser" autocomplete="off"></label>
     <label>パスワード <input type="password" id="turnpass" autocomplete="off"></label>
+</details>
+<details>
+    <summary>このページについて</summary>
+    <p>ROMは含みません。入れたZIPはこのブラウザの中にだけ覚え、どこへも送りません。声の会話はイヤホンの使用をおすすめします。</p>
+    <p><button id="forget">覚えたZIPを消す</button></p>
+    <p>一部はMAMEのソースをもとにしています。<a href="./LICENSES.txt" target="_blank" rel="noopener">ライセンス</a></p>
 </details>
 <audio id="voice" autoplay></audio>
 <script type="module" src="./web/main.ts"></script>

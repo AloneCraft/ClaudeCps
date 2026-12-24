@@ -2,17 +2,78 @@ import {Z80} from "./z80.ts";
 import type {BusZ80} from "./z80.ts";
 import {Ym2151} from "./ym2151.ts";
 import {Okim6295} from "./okim6295.ts";
-import {FRAME_RATE,CPU_CLOCK} from "./machine.ts";
+import {Qsound,QSOUND_RATE} from "./qsound.ts";
+import {FRAME_RATE} from "./machine.ts";
 import type {SoundWrite} from "./machine.ts";
 import type {RomSet} from "./romset.ts";
 const CLOCK=3579545;
 /** FMの1サンプルは音CPUの64サイクルにあたる。 */
 const SOURCE_RATE=CLOCK/64;
+/** 1画面分の指令を受け取り、左右を交互に並べた音を返す。 */
+export interface SoundSystem{
+    runFrame(writes:SoundWrite[]):Float32Array;
+}
+export function createSound(roms:RomSet,outputRate=48000):SoundSystem{
+    if(roms.info.system===2||roms.info.machine==="qsound"){return new QsoundBoard(roms,outputRate);}
+    return new FmBoard(roms,outputRate);
+}
+/** 左右を交互に並べた音の速さを変える。 */
+class Resampler{
+    private readonly step:number;
+    private position=0;
+    private readonly previous=[0,0];
+    constructor(from:number,to:number){
+        this.step=from/to;
+    }
+    convert(source:number[]):Float32Array{
+        const count=source.length/2,out:number[]=[];
+        while(this.position<count){
+            const index=Math.floor(this.position),part=this.position-index;
+            for(let side=0;side<2;side++){
+                let before=this.previous[side];
+                if(index){before=source[index*2-2+side];}
+                out.push(before+(source[index*2+side]-before)*part);
+            }
+            this.position+=this.step;
+        }
+        this.position-=count;
+        if(count){
+            this.previous[0]=source[count*2-2];
+            this.previous[1]=source[count*2-1];
+        }
+        return Float32Array.from(out,value=>Math.max(-1,Math.min(1,value)));
+    }
+}
+/** QSoundの音のCPUは68000側で動いているので、ここでは部品への書き込みだけを受け取る。 */
+class QsoundBoard implements SoundSystem{
+    private readonly chip:Qsound;
+    private readonly resampler:Resampler;
+    private debt=0;
+    constructor(roms:RomSet,outputRate:number){
+        this.chip=new Qsound(roms.samples);
+        this.resampler=new Resampler(QSOUND_RATE,outputRate);
+    }
+    runFrame(writes:SoundWrite[]):Float32Array{
+        const total=QSOUND_RATE/FRAME_RATE+this.debt,source:number[]=[];
+        let next=0,done=0;
+        for(;done<total;done++){
+            while(next<writes.length&&writes[next].time*total<=done){
+                this.chip.write(writes[next].latch,writes[next].value);
+                next++;
+            }
+            this.chip.sample();
+            source.push(this.chip.out[0]/32768,this.chip.out[1]/32768);
+        }
+        this.debt=total-done;
+        for(;next<writes.length;next++){this.chip.write(writes[next].latch,writes[next].value);}
+        return this.resampler.convert(source);
+    }
+}
 /**
- * 音の基板。68000からは指令を受け取るだけで何も返さないので、
+ * CPS1の音の基板。68000からは指令を受け取るだけで何も返さないので、
  * 通信の巻き戻しの対象から外し、前へ進むだけにする。
  */
-export class SoundSystem implements BusZ80{
+class FmBoard implements SoundSystem,BusZ80{
     private readonly rom:Uint8Array;
     private readonly ram=new Uint8Array(0x800);
     private readonly cpu:Z80;
@@ -26,25 +87,26 @@ export class SoundSystem implements BusZ80{
     private adpcmPosition=0;
     private adpcmLast=0;
     private adpcmNext=0;
-    private readonly step:number;
-    private position=0;
-    private previous=0;
-    constructor(roms:RomSet,outputRate=48000){
+    private readonly resampler:Resampler;
+    constructor(roms:RomSet,outputRate:number){
         this.rom=roms.sound;
         this.adpcm=new Okim6295(roms.samples);
         this.cpu=new Z80(this);
         this.cpu.reset();
-        this.step=SOURCE_RATE/outputRate;
+        this.resampler=new Resampler(SOURCE_RATE,outputRate);
     }
     read(address:number):number{
         if(address<0x8000){return this.rom[address];}
-        if(address<0xc000){return this.rom[0x8000+this.bank*0x4000+(address&0x3fff)];}
+        if(address<0xc000){return this.rom[0x10000+this.bank*0x4000+(address&0x3fff)]??0;}
         if(address>=0xd000&&address<0xd800){return this.ram[address&0x7ff];}
         if(address===0xf000||address===0xf001){return this.fm.status();}
         if(address===0xf002){return this.adpcm.status();}
         if(address===0xf008){return this.latch[0];}
         if(address===0xf00a){return this.latch[1];}
         return 0;
+    }
+    fetch(address:number):number{
+        return this.read(address);
     }
     write(address:number,value:number):void{
         if(address>=0xd000&&address<0xd800){
@@ -65,7 +127,7 @@ export class SoundSystem implements BusZ80{
         let done=0,next=0;
         const source:number[]=[];
         while(done<total){
-            while(next<writes.length&&writes[next].cycle*CLOCK/CPU_CLOCK<=done){
+            while(next<writes.length&&writes[next].time*total<=done){
                 this.latch[writes[next].latch]=writes[next].value;
                 next++;
             }
@@ -76,12 +138,13 @@ export class SoundSystem implements BusZ80{
             this.sampleDebt+=used;
             while(this.sampleDebt>=64){
                 this.sampleDebt-=64;
-                source.push(this.mix());
+                const value=this.mix();
+                source.push(value,value);
             }
         }
         this.cycleDebt=total-done;
         for(;next<writes.length;next++){this.latch[writes[next].latch]=writes[next].value;}
-        return this.resample(source);
+        return this.resampler.convert(source);
     }
     private mix():number{
         this.adpcmPosition+=(1_000_000/(this.pin7?132:165))/SOURCE_RATE;
@@ -92,17 +155,5 @@ export class SoundSystem implements BusZ80{
         }
         const voice=this.adpcmLast+(this.adpcmNext-this.adpcmLast)*this.adpcmPosition;
         return (this.fm.sample()*0.35+voice*0.6)/32768;
-    }
-    private resample(source:number[]):Float32Array{
-        const out:number[]=[];
-        while(this.position<source.length){
-            const index=Math.floor(this.position);
-            const left=index===0?this.previous:source[index-1];
-            out.push(left+(source[index]-left)*(this.position-index));
-            this.position+=this.step;
-        }
-        this.position-=source.length;
-        if(source.length){this.previous=source[source.length-1];}
-        return Float32Array.from(out,value=>Math.max(-1,Math.min(1,value)));
     }
 }

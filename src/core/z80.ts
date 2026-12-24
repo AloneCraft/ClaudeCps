@@ -1,5 +1,7 @@
 export interface BusZ80{
     read(address:number):number;
+    /** 命令の1バイト目として読む。暗号のある基板では、データとして読むときと中身が違う。 */
+    fetch(address:number):number;
     write(address:number,value:number):void;
 }
 const SF=0x80,ZF=0x40,YF=0x20,HF=0x10,XF=0x08,PF=0x04,NF=0x02,CF=0x01;
@@ -53,6 +55,20 @@ export class Z80{
         this.halted=false;
         this.delay=false;
     }
+    /** 巻き戻しに使う状態。数だけで表す。 */
+    saveTo(out:Float64Array,at:number):void{
+        out.set([this.a,this.f,this.b,this.c,this.d,this.e,this.h,this.l,...this.shadow,this.ix,this.iy,this.sp,this.pc,this.i,this.r,+this.iff1,+this.iff2,this.im,+this.halted,+this.delay],at);
+    }
+    loadFrom(data:Float64Array,at:number):void{
+        [this.a,this.f,this.b,this.c,this.d,this.e,this.h,this.l]=data.subarray(at,at+8);
+        this.shadow=[...data.subarray(at+8,at+16)];
+        [this.ix,this.iy,this.sp,this.pc,this.i,this.r]=data.subarray(at+16,at+22);
+        this.iff1=data[at+22]!==0;
+        this.iff2=data[at+23]!==0;
+        this.im=data[at+24];
+        this.halted=data[at+25]!==0;
+        this.delay=data[at+26]!==0;
+    }
     /** 割り込み線が立っていれば受け付ける。受け付けたサイクル数を返す。 */
     interrupt():number{
         if(!this.iff1||this.delay){return 0;}
@@ -72,7 +88,7 @@ export class Z80{
         if(this.halted){return 4;}
         this.cycles=0;
         this.mode=0;
-        let op=this.fetch();
+        let op=this.opcode();
         while(op===0xdd||op===0xfd){
             if(op===0xdd){
                 this.mode=1;
@@ -80,15 +96,20 @@ export class Z80{
                 this.mode=2;
             }
             this.cycles+=4;
-            op=this.fetch();
+            op=this.opcode();
         }
         this.execute(op);
         return this.cycles;
     }
+    private opcode():number{
+        const value=this.bus.fetch(this.pc);
+        this.pc=(this.pc+1)&0xffff;
+        this.r=(this.r&0x80)|((this.r+1)&0x7f);
+        return value;
+    }
     private fetch():number{
         const value=this.bus.read(this.pc);
         this.pc=(this.pc+1)&0xffff;
-        this.r=(this.r&0x80)|((this.r+1)&0x7f);
         return value;
     }
     private fetch16():number{
@@ -516,7 +537,7 @@ export class Z80{
                     this.cycles+=17;
                 }else if(p===2){
                     this.mode=0;
-                    this.extended(this.fetch());
+                    this.extended(this.opcode());
                 }
                 break;
             case 6:
@@ -576,7 +597,12 @@ export class Z80{
     private bitOperation():void{
         let address=-1;
         if(this.mode!==0){address=this.pointer();}
-        const op=this.fetch();
+        let op:number;
+        if(address<0){
+            op=this.opcode();
+        }else{
+            op=this.fetch();
+        }
         const x=op>>6,y=op>>3&7,z=op&7;
         if(address<0&&z===6){address=this.h<<8|this.l;}
         let value:number;

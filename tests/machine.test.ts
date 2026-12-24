@@ -1,12 +1,14 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {Machine,Pad,packState,unpackState} from "../src/core/machine.ts";
+import {Machine,Pad} from "../src/core/machine.ts";
 import {testRoms} from "./helpers.ts";
 test("操作は押した側が0になって読める",()=>{
     const machine=new Machine(testRoms());
-    machine.pads=[Pad.right|Pad.attack,Pad.left];
+    machine.pads=[Pad.right|Pad.button1,Pad.left];
+    machine.runFrame(false);
     assert.equal(machine.read16(0x800000),0xfdee);
     machine.pads=[Pad.coin,Pad.start];
+    machine.runFrame(false);
     assert.equal(machine.read16(0x800018),0xdeff);
 });
 test("保存した状態から同じ操作で進めると同じ結果になる",()=>{
@@ -24,6 +26,7 @@ test("保存した状態から同じ操作で進めると同じ結果になる",
     machine.loadState(state);
     assert.equal(run(),first);
     //通信で送る形にしても戻る
-    machine.loadState(unpackState(packState(state),machine.objects.length));
+    machine.loadState(state);
+    machine.unpackState(machine.packState());
     assert.equal(run(),first);
 });

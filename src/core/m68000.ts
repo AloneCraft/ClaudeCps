@@ -1,6 +1,8 @@
 export interface Bus68000{
     read8(address:number):number;
     read16(address:number):number;
+    /** 命令として読む。暗号のある基板では、データとして読むときと中身が違う。 */
+    fetch16(address:number):number;
     write8(address:number,value:number):void;
     write16(address:number,value:number):void;
 }
@@ -55,8 +57,8 @@ export class M68000{
         this.irq=0;
         this.x=this.n=this.z=this.v=this.c=0;
         this.otherSp=0;
-        this.a[7]=this.read32(0);
-        this.pc=this.read32(4)>>>0;
+        this.a[7]=this.readProgram(0,2);
+        this.pc=this.readProgram(4,2);
     }
     /** 指定サイクル以上になるまで実行し、超えた分を返す。 */
     run(budget:number):number{
@@ -72,7 +74,7 @@ export class M68000{
         return this.cycles-budget;
     }
     step():void{
-        const op=this.bus.read16(this.pc);
+        const op=this.bus.fetch16(this.pc);
         this.pc=(this.pc+2)>>>0;
         this.opcode=op;
         this.table[op]();
@@ -161,7 +163,7 @@ export class M68000{
         return value;
     }
     private fetch16():number{
-        const value=this.bus.read16(this.pc);
+        const value=this.bus.fetch16(this.pc);
         this.pc=(this.pc+2)>>>0;
         return value;
     }
@@ -217,7 +219,19 @@ export class M68000{
         if(kind===0){return (this.d[reg]&MASK[size])>>>0;}
         if(kind===1){return (this.a[reg]&MASK[size])>>>0;}
         if(kind===11){return this.immediate(size);}
-        return this.read(this.address(kind,reg,size),size);
+        const at=this.address(kind,reg,size);
+        if(kind>8){return this.readProgram(at,size);}
+        return this.read(at,size);
+    }
+    /** PCを基準にした読み出しは、命令と同じ扱いになる。 */
+    private readProgram(address:number,size:number):number{
+        const word=this.bus.fetch16(address&~1);
+        if(size===0){
+            if(address&1){return word&0xff;}
+            return word>>>8;
+        }
+        if(size===1){return word;}
+        return (word<<16|this.bus.fetch16((address+2)>>>0))>>>0;
     }
     private writeD(reg:number,value:number,size:number):void{
         if(size===2){
@@ -681,7 +695,12 @@ export class M68000{
             let count=0;
             for(let b=0;b<16;b++){
                 if(list>>b&1){
-                    let value=this.read(at,size)|0;
+                    let value:number;
+                    if(kind>8){
+                        value=this.readProgram(at,size)|0;
+                    }else{
+                        value=this.read(at,size)|0;
+                    }
                     if(size===1){value=value<<16>>16;}
                     if(b<8){
                         this.d[b]=value;

@@ -7,11 +7,11 @@ function random(seed:number):()=>number{
     return ()=>(seed=(Math.imul(seed,1103515245)+12345)>>>0)/0x100000000;
 }
 /** 遅れ、欠落、順序の入れ替わりがある回線で2台をつなぐ。 */
-function play(latency:number,jitter:number,loss:number,delay:number,corrupt=false){
+function play(latency:number,jitter:number,loss:number,delay:number,corrupt=false,game="ffight"){
     const next=random(1);
     const queue:{at:number,to:number,data:Uint8Array}[]=[];
     let now=0,bad=true;
-    const machines=[new Machine(testRoms()),new Machine(testRoms())];
+    const machines=[new Machine(testRoms(undefined,game)),new Machine(testRoms(undefined,game))];
     const sessions:RollbackSession[]=machines.map((machine,player)=>new RollbackSession(machine,player,delay,data=>{
         if(bad&&next()<loss){return;}
         let wait=1;
@@ -56,6 +56,11 @@ for(const [latency,jitter,loss,delay] of [[1,0,0,1],[4,3,0.2,2],[10,5,0.3,0]]){
         if(latency>delay){assert.ok(rollbacks>0,"巻き戻しが起きている");}
     });
 }
+test("CPS2でもずれない",()=>{
+    const {sessions,rollbacks}=play(4,3,0.2,1,false,"ssf2");
+    assert.equal(sessions[0].stats.desyncs+sessions[1].stats.desyncs,0);
+    assert.ok(rollbacks>0);
+});
 test("片方の内容が壊れたら、ずれを検出する",()=>{
     const {sessions}=play(2,1,0,1,true);
     assert.ok(sessions[0].stats.desyncs+sessions[1].stats.desyncs>0);

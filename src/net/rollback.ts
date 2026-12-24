@@ -32,7 +32,9 @@ export class RollbackSession{
     private skipCooldown=0;
     private wrongFrom=Infinity;
     private readonly states:(MachineState|undefined)[]=new Array(MAX_ROLLBACK+4);
-    private readonly emitted=new Map<number,Set<string>>();
+    private readonly emitted=new Map<number,Map<number,number>>();
+    /** 鳴らす側へ最後に渡した、QSoundの各登録の値。 */
+    private readonly heard:Uint16Array;
     private readonly hashes=new Map<number,number>();
     private readonly peerHashes=new Map<number,number>();
     private hashFrame=-1;
@@ -43,6 +45,7 @@ export class RollbackSession{
         this.player=player;
         this.inputDelay=inputDelay;
         this.send=send;
+        this.heard=machine.soundRegisters.slice();
         for(let a=0;a<inputDelay;a++){this.local.set(a,0);}
     }
     get currentFrame():number{
@@ -112,7 +115,21 @@ export class RollbackSession{
         this.machine.loadState(this.states[this.frame%this.states.length]!);
         this.stats.rolledBack=end-this.frame;
         while(this.frame<end){this.step(false,writes);}
+        this.settle(writes);
+        //遅れて分かった音なので、すぐ鳴らす
+        for(const write of writes){write.time=0;}
         return writes;
+    }
+    /** 外れた予測で鳴らした設定が残らないように、違っている登録だけを書き直す。 */
+    private settle(writes:SoundWrite[]):void{
+        if(!this.machine.hasQsound){return;}
+        const wanted=this.machine.soundRegisters;
+        for(let a=0;a<wanted.length;a++){
+            if(this.heard[a]!==wanted[a]){
+                this.heard[a]=wanted[a];
+                writes.push({time:0,latch:a,value:wanted[a]});
+            }
+        }
     }
     private step(draw:boolean,writes:SoundWrite[]):void{
         const frame=this.frame,slot=frame%this.states.length;
@@ -127,19 +144,18 @@ export class RollbackSession{
             this.machine.pads=[theirs,mine];
         }
         this.machine.runFrame(draw);
-        //計算し直した画面の音は、まだ鳴らしていない指令だけを出す
-        let known=this.emitted.get(frame);
-        if(!known){
-            known=new Set();
-            this.emitted.set(frame,known);
-        }
+        //計算し直した画面の音は、まだ鳴らしていない指令だけを出す。同じ指令が続くこともあるので回数で数える
+        const known=this.emitted.get(frame)??new Map<number,number>(),count=new Map<number,number>();
         for(const write of this.machine.soundWrites){
-            const key=write.latch+":"+write.value;
-            if(!known.has(key)){
-                known.add(key);
+            const key=write.latch*0x10000+write.value,times=(count.get(key)??0)+1;
+            count.set(key,times);
+            if(times>(known.get(key)??0)){
+                known.set(key,times);
+                this.heard[write.latch]=write.value;
                 writes.push(write);
             }
         }
+        this.emitted.set(frame,known);
         this.frame=frame+1;
         this.stats.frame=this.frame;
     }

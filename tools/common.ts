@@ -1,11 +1,20 @@
 import {readFileSync,writeFileSync} from "node:fs";
-import {crc32} from "../src/core/zip.ts";
-import {loadFinalFight} from "../src/core/romset.ts";
+import {bytesSource,crc32,listZip} from "../src/core/zip.ts";
+import {identify,loadGame} from "../src/core/romset.ts";
 import {WIDTH,HEIGHT} from "../src/core/video.ts";
+import {basename} from "node:path";
 import {deflateSync,inflateSync} from "node:zlib";
-export async function loadRoms(path=process.env.CPS1_ROM??""){
-    if(!path){throw new Error("ROMの場所を引数か環境変数CPS1_ROMで指定してください。");}
-    return loadFinalFight(new Uint8Array(readFileSync(path)));
+/** ZIPを読む。親と子など、複数のときは ; で区切る。gameを省くと、ZIPと同じ名前か、最初に見つかった機種になる。 */
+export async function loadRoms(paths=process.env.CPS_ROM??"",game=process.env.CPS_GAME??""){
+    if(!paths){throw new Error("ROMの場所を引数か環境変数CPS_ROMで指定してください。");}
+    const list=paths.split(";"),entries=(await Promise.all(list.map(path=>listZip(bytesSource(new Uint8Array(readFileSync(path))))))).flat();
+    if(!game){
+        const {ready,partial}=await identify(entries),own=basename(list[0]).replace(/\.zip$/i,"").toLowerCase();
+        const found=ready.find(item=>item.name===own)??ready[0];
+        if(!found){throw new Error("動かせる機種がありません。近いもの: "+partial.slice(0,3).map(item=>item.name+"("+item.missing.join(" ")+")").join(" "));}
+        game=found.name;
+    }
+    return loadGame(game,entries);
 }
 function chunk(type:string,data:Uint8Array):Uint8Array{
     const out=Buffer.alloc(12+data.length);
